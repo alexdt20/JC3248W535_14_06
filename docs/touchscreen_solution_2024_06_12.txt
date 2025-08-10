@@ -1,0 +1,142 @@
+РЕШЕНИЕ ПРОБЛЕМЫ ПЕРЕКЛЮЧЕНИЯ РЕЖИМОВ В ИНТЕРНЕТ-РАДИО
+Дата: 11.06.2025
+
+ПРОБЛЕМА:
+При свайпе для перехода в режим STATIONS происходило преждевременное переключение на режим VOL.
+Это происходило из-за асинхронной природы обработки сообщений в очереди дисплея.
+
+ПРИЧИНА:
+1. При свайпе вызывается display.putRequest(NEWMODE, STATIONS)
+2. Сразу после этого вызывается controlsEvent
+3. В controlsEvent проверяется display.mode(), но режим еще не изменился
+4. Срабатывает условие display.mode() != STATIONS и происходит переключение на VOL
+
+РЕШЕНИЕ:
+Добавлены два флага для отслеживания процесса смены режимов:
+- _isStationsChanging - для режима STATIONS
+- _isVolumeChanging - для режима VOL
+
+ИЗМЕНЕНИЯ В КОДЕ:
+
+1. В файле src/src/core/display.h:
+Добавлены флаги и методы доступа:
+```cpp
+class Display {
+  public:
+    bool _isStationsChanging = false;  // Флаг смены режима станций
+    bool _isVolumeChanging = false;    // Флаг смены режима громкости
+    
+    bool isStationsChanging() { return _isStationsChanging; }
+    bool isVolumeChanging() { return _isVolumeChanging; }
+    // ... остальной код класса ...
+};
+```
+
+2. В файле src/src/core/display.cpp:
+Изменен метод putRequest для установки флагов:
+```cpp
+void Display::putRequest(displayRequestType_e type, int payload){
+  if(displayQueue==NULL) return;
+  requestParams_t request;
+  request.type = type;
+  request.payload = payload;
+  if(type == NEWMODE) {
+    if(payload == STATIONS) {
+      _isStationsChanging = true;
+    } else if(payload == VOL) {
+      _isVolumeChanging = true;
+    }
+  }
+  xQueueSend(displayQueue, &request, DSQ_SEND_DELAY);
+  #ifdef USE_NEXTION
+    nextion.putRequest(request);
+  #endif
+}
+```
+
+Изменен метод _swichMode для сброса флагов:
+```cpp
+void Display::_swichMode(displayMode_e newmode) {
+  #ifdef USE_NEXTION
+    nextion.putRequest({NEWMODE, newmode});
+  #endif
+  if (newmode == _mode || (network.status != CONNECTED && network.status != SDREADY)) return;
+  
+  // Сбрасываем флаги смены режимов
+  _isStationsChanging = false;
+  _isVolumeChanging = false;
+  
+  // Очищаем область метаданных при любой смене режима
+  if (_metabackground) {
+    _metabackground->setActive(true, true);
+  }
+  
+  _mode = newmode;
+  // ... остальной код метода ...
+}
+```
+
+3. В файле src/src/core/controls.cpp:
+Изменена функция controlsEvent для использования флагов:
+```cpp
+void controlsEvent(bool toRight, int8_t volDelta) {
+  if (display.mode() == NUMBERS) {
+    display.numOfNextStation = 0;
+    display.putRequest(NEWMODE, PLAYER);
+  }
+  if (display.mode() != STATIONS && !display.isStationsChanging()) {
+    #if !defined(DUMMYDISPLAY) || defined(USE_NEXTION)
+      if(!display.isVolumeChanging()) {
+        display.putRequest(NEWMODE, VOL);
+      }
+    #endif
+    if(volDelta!=0){
+      int nv = config.store.volume+volDelta;
+      if(nv<0) nv=0;
+      if(nv>254) nv=254;
+      player.setVol((uint8_t)nv);
+    }else{
+      player.stepVol(toRight);
+    }
+  }
+  if (display.mode() == STATIONS) {
+    display.resetQueue();
+    int p = toRight ? display.currentPlItem + 1 : display.currentPlItem - 1;
+    if (p < 1) p = config.store.countStation;
+    if (p > config.store.countStation) p = 1;
+    display.currentPlItem = p;
+    display.putRequest(DRAWPLAYLIST, p);
+  }
+}
+```
+
+ЛОГИКА РАБОТЫ:
+
+1. При запросе смены режима:
+   - Если запрашивается STATIONS, устанавливается _isStationsChanging = true
+   - Если запрашивается VOL, устанавливается _isVolumeChanging = true
+
+2. При завершении смены режима в _swichMode:
+   - Оба флага сбрасываются в false
+   - Выполняется очистка области метаданных
+   - Устанавливается новый режим
+
+3. В controlsEvent:
+   - Переключение на VOL происходит только если:
+     * Текущий режим не STATIONS
+     * Нет активного процесса смены режима станций (!isStationsChanging)
+     * Нет активного процесса смены режима громкости (!isVolumeChanging)
+   - Регулировка громкости работает как раньше
+   - Переключение станций работает как раньше
+
+ПРЕИМУЩЕСТВА РЕШЕНИЯ:
+1. Сохранена существующая логика работы громкости
+2. Не изменена логика свайпов
+3. Предотвращен конфликт между сменой режимов и регулировкой громкости
+4. Сохранен код очистки дисплея при смене режима
+5. Решение не влияет на другие части кода
+
+ВАЖНО:
+- Регулировка громкости и переключение на режим VOL происходят только когда нет активных процессов смены режимов
+- Очистка дисплея при смене режима сохранена
+- Все существующие функции работают как раньше 

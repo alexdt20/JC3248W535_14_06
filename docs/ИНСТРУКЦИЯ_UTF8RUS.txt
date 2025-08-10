@@ -1,0 +1,66 @@
+ИНСТРУКЦИЯ: Корректная перекодировка UTF-8 → однобайтовая кириллица для Arduino GFX
+
+1. Назначение:
+   Эта функция нужна для корректного вывода русских букв на дисплеях, где шрифт (например, glcdfont.c) хранит кириллицу в диапазоне 0xC0–0xFF (CP1251-совместимо).
+
+2. Где использовать:
+   - Перед выводом любой строки на экран, обязательно прогоняйте её через эту функцию.
+   - Используйте для всех дисплеев, где шрифт не поддерживает прямой вывод UTF-8.
+
+3. Пример файла src/src/displays/tools/utf8RusGFX.cpp:
+
+#include "utf8RusGFX.h"
+#include <string.h>
+#include <ctype.h>
+#include <Arduino.h>
+
+#ifndef BUFLEN
+#define BUFLEN 128
+#endif
+
+// Функция перекодировки UTF-8 → однобайтовая кириллица (CP1251-совместимо)
+char* utf8Rus(const char* str, bool uppercase) {
+    static char strn[BUFLEN];
+    int i = 0, j = 0;
+    while (str[i] && j < BUFLEN - 1) {
+        // Проверяем на кириллицу в UTF-8
+        if ((uint8_t)str[i] == 0xD0 && str[i+1]) {
+            uint8_t next = (uint8_t)str[i+1];
+            if (next >= 0x90 && next <= 0xBF) { // А-Я, а-п
+                char ch = next + 0x30; // 0xC0–0xDF
+                if (uppercase) ch = toupper(ch);
+                strn[j++] = ch;
+                i += 2;
+                continue;
+            } else if (next == 0x81) { // Ё
+                strn[j++] = 0xA8;
+                i += 2;
+                continue;
+            }
+        } else if ((uint8_t)str[i] == 0xD1 && str[i+1]) {
+            uint8_t next = (uint8_t)str[i+1];
+            if (next >= 0x80 && next <= 0x8F) { // р-я
+                char ch = next + 0x70; // 0xE0–0xEF
+                if (uppercase) ch = toupper(ch);
+                strn[j++] = ch;
+                i += 2;
+                continue;
+            } else if (next == 0x91) { // ё
+                strn[j++] = 0xB8;
+                i += 2;
+                continue;
+            }
+        }
+        // Не кириллица — копируем как есть
+        strn[j++] = str[i++];
+    }
+    strn[j] = 0;
+    return strn;
+}
+
+4. Пример использования:
+
+gfx->print(utf8Rus("июня", false)); // корректно выведет "июня"
+gfx->print(utf8Rus("Привет, мир!", true)); // выведет "ПРИВЕТ, МИР!"
+
+5. Если потребуется — аналогично можно сделать функцию для других шрифтов, просто изменив диапазон кодов. 

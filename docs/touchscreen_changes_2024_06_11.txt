@@ -1,0 +1,113 @@
+ИНСТРУКЦИЯ ПО ИСПРАВЛЕНИЮ ПРОБЛЕМЫ ПЕРЕКЛЮЧЕНИЯ РЕЖИМОВ
+
+Проблема:
+При свайпе для перехода в режим STATIONS происходит преждевременное переключение на VOL.
+Это происходит потому что:
+1. При свайпе вызывается display.putRequest(NEWMODE, STATIONS)
+2. До того как режим STATIONS установится, срабатывает controlsEvent
+3. В controlsEvent проверяется display.mode() != STATIONS, и так как режим еще не изменился, происходит переключение на VOL
+
+Решение:
+Добавить флаг _modeChanging для отслеживания процесса смены режима и использовать его в controlsEvent
+
+ВАЖНО: Регулировка громкости должна зависеть от состояния _modeChanging, чтобы:
+- Избежать ложных срабатываний при смене режимов
+- Четко разделить жесты для разных действий
+- Предотвратить конфликты между различными жестами
+
+Изменения в файлах:
+
+1. В файле src/src/core/display.h:
+Добавить:
+```cpp
+private:
+    bool _modeChanging = false;
+public:
+    bool isModeChanging() { return _modeChanging; }
+```
+
+2. В файле src/src/core/display.cpp:
+Изменить метод putRequest:
+```cpp
+void Display::putRequest(displayRequestType_e type, int payload){
+  if(displayQueue==NULL) return;
+  requestParams_t request;
+  request.type = type;
+  request.payload = payload;
+  if(type == NEWMODE) {
+    _modeChanging = true;
+  }
+  xQueueSend(displayQueue, &request, DSQ_SEND_DELAY);
+  #ifdef USE_NEXTION
+    nextion.putRequest(request);
+  #endif
+}
+```
+
+ВАЖНО: В коде метод называется swichMode (с опечаткой). Нужно:
+1. Найти все места, где вызывается swichMode
+2. Переименовать метод в switchMode
+3. Обновить все вызовы метода
+
+Изменить метод (переименовать из swichMode в switchMode):
+```cpp
+void Display::switchMode(displayMode_e newmode) {
+  if(_mode == newmode) return;
+  _mode = newmode;
+  _modeChanging = false;
+  if (newmode == PLAYER) {
+    // ... остальной код метода без изменений ...
+  }
+}
+```
+
+3. В файле src/src/core/controls.cpp:
+Изменить функцию controlsEvent:
+```cpp
+void controlsEvent(bool toRight, int8_t volDelta) {
+  if (display.mode() == NUMBERS) {
+    display.numOfNextStation = 0;
+    display.putRequest(NEWMODE, PLAYER);
+  }
+  if (display.mode() != STATIONS && !display.isModeChanging()) {
+    #if !defined(DUMMYDISPLAY) || defined(USE_NEXTION)
+      display.putRequest(NEWMODE, VOL);
+    #endif
+    if(volDelta!=0){
+      int nv = config.store.volume+volDelta;
+      if(nv<0) nv=0;
+      if(nv>254) nv=254;
+      player.setVol((uint8_t)nv);
+    }else{
+      player.stepVol(toRight);
+    }
+  }
+  if (display.mode() == STATIONS) {
+    display.resetQueue();
+    int p = toRight ? display.currentPlItem + 1 : display.currentPlItem - 1;
+    if (p < 1) p = config.store.countStation;
+    if (p > config.store.countStation) p = 1;
+    display.currentPlItem = p;
+    display.putRequest(DRAWPLAYLIST, p);
+  }
+}
+```
+
+После внесения этих изменений:
+1. При свайпе для перехода в режим STATIONS:
+   - Устанавливается флаг _modeChanging
+   - До завершения смены режима controlsEvent не будет переключать на VOL
+   - После завершения смены режима флаг сбрасывается
+
+2. Вся остальная функциональность остается без изменений:
+   - Регулировка громкости в режиме PLAYER
+   - Переключение между режимами
+   - Все свайпы и жесты
+
+Это должно решить проблему с преждевременным переключением на VOL при свайпе для выбора станции. 
+
+ВАЖНО: Регулировка громкости и переключение на режим VOL должны происходить только когда:
+1. Текущий режим не STATIONS
+2. Нет активного процесса смены режима (_modeChanging = false)
+
+Это обеспечит корректную работу всех жестов и предотвратит конфликты между различными действиями. 

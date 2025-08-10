@@ -1,0 +1,331 @@
+Отлично, задача ясна! Давай по шагам:
+
+---
+
+## 1. Анализ: Adafruit GFX vs Arduino GFX
+
+### **Adafruit GFX Library**
+- **Классика для Arduino**: Одна из самых популярных библиотек для работы с графическими дисплеями.
+- **API**: Методы типа fillRect, drawPixel, drawLine, setCursor, setTextColor, print, println и т.д.
+- **Поддержка**: Огромное количество дисплеев, но нет поддержки AXS15231B.
+- **Архитектура**: Абстрактный базовый класс Adafruit_GFX, далее драйверы под конкретные контроллеры.
+- **Особенности**: 
+  - Прямой вывод на дисплей (без Canvas).
+  - Простая интеграция, но не всегда оптимальна по скорости.
+  - Не поддерживает QSPI-дисплеи и современные контроллеры.
+
+### **Arduino GFX Library**
+- **Современная альтернатива**: Поддерживает больше новых дисплеев, включая AXS15231B.
+- **API**: Очень похож на Adafruit GFX (fillRect, drawPixel и т.д.), но есть расширения.
+- **Canvas-режим**: Поддержка offscreen-буфера (Canvas), что позволяет рисовать в памяти и потом быстро выводить на экран.
+- **Поддержка**: Много современных дисплеев, QSPI, параллельные интерфейсы, высокая производительность.
+- **Особенности**:
+  - Можно использовать как прямой вывод, так и Canvas (gfx->draw..., gfx->flush()).
+  - Совместимость с Adafruit GFX частичная, но не 100%.
+  - Требует адаптации кода, если проект был написан под Adafruit GFX.
+
+**Вывод:**  
+- Adafruit GFX — стандарт, но не поддерживает AXS15231B.
+- Arduino GFX — современная, поддерживает AXS15231B, есть Canvas-режим, API похож, но не идентичен.
+
+---
+
+## 2. Анализ проекта: где используются Adafruit GFX-функции прямого вывода
+
+### **Что искать**
+- Методы: fillRect, fillScreen, drawPixel, drawLine, drawFastVLine, drawFastHLine, setTextColor, setTextSize, setCursor, setFont, print, println, drawRGBBitmap, drawBitmap и т.д.
+- Классы: Adafruit_GFX, производные (например, Adafruit_ILI9341, Adafruit_ST7789 и т.д.)
+- Прямые обращения к output_display, this->, дисплейным объектам.
+
+### **План поиска**
+1. Найти все места, где используются эти методы в проекте (особенно в src/src/displays/).
+2. Составить список функций и файлов, где есть прямой вывод через Adafruit GFX.
+3. Оценить, какие из них нужно заменить на Arduino GFX (или Canvas-режим).
+
+---
+
+## 3. Следующий шаг
+
+Я сейчас выполню поиск по проекту по ключевым функциям Adafruit GFX (fillRect, drawPixel, setTextColor, print и т.д.) и выведу тебе:
+- Список всех таких вызовов (файл, строка, функция).
+- Краткое описание, что делает каждая из них.
+- Где потребуется рефакторинг под Arduino GFX.
+
+---
+
+**Переходим к анализу кода проекта!**
+
+Ran tool
+### Анализ различий между Adafruit GFX и Arduino GFX
+
+#### **Adafruit GFX**
+- **API**: Методы типа fillRect, drawPixel, setTextColor, print, println и др.
+- **Архитектура**: Базовый класс Adafruit_GFX, далее драйверы под конкретные дисплеи.
+- **Особенности**:
+  - Прямой вывод на дисплей (каждая операция сразу отправляется на экран).
+  - Не поддерживает современные интерфейсы (QSPI, параллельные 8/16 бит).
+  - Не поддерживает AXS15231B.
+  - Простая интеграция, но не всегда оптимальна по скорости.
+
+#### **Arduino GFX**
+- **API**: Почти идентичный (fillRect, drawPixel, setTextColor, print, println и др.), но есть расширения.
+- **Архитектура**: Универсальный базовый класс Arduino_GFX, поддержка Canvas-режима (offscreen-буфер).
+- **Особенности**:
+  - Поддержка современных дисплеев, включая AXS15231B.
+  - Можно рисовать в Canvas (в памяти), а потом быстро выводить на экран (gfx->flush()).
+  - Частичная совместимость с Adafruit GFX, но не 100%.
+  - Требует адаптации кода, если проект был написан под Adafruit GFX.
+
+---
+
+### Где используются функции Adafruit GFX (и совместимые) в проекте
+
+#### **displayAXS15231B.cpp** (основной файл для рефакторинга)
+- **fillScreen, fillRect, drawPixel, drawRGBBitmap, drawFastVLine, drawFastHLine**
+- **setTextColor, setTextSize, setCursor, setFont**
+- **print, println**
+- **dsp.fillRect** (вызовы через объект дисплея)
+- **Arduino_GFX::setTextSize, Arduino_GFX::drawPixel** (вызовы напрямую)
+
+#### **Примеры строк (только часть, полный список очень большой):**
+- `gfx->fillScreen(BLACK);`
+- `gfx->setTextColor(RED);`
+- `gfx->setTextSize(2);`
+- `gfx->setCursor(10, 10);`
+- `gfx->println("Hello, world!");`
+- `fillScreen(0x0000);`
+- `drawRGBBitmap((width() - 99) / 2, top, bootlogo2, 99, 64);`
+- `setTextColor(config.theme.playlist[plColor], config.theme.background);`
+- `setCursor(TFT_FRAMEWDT, plYStart + pos * plItemHeight);`
+- `fillRect(0, plYStart + pos * plItemHeight - 1, width(), plItemHeight - 2, config.theme.background);`
+- `print(utf8Rus(item, true));`
+- `drawFastVLine(...)`, `drawFastHLine(...)`
+- `setFont(&DS_DIGI56pt7b);`
+- `setTextSize(1);`
+- `print(":");`
+- и т.д.
+
+#### **Где ещё встречаются подобные вызовы**
+- В других драйверах дисплеев (например, displayNV3041A.cpp, displayILI9341.cpp и т.д.) — их трогать не нужно!
+- В некоторых вспомогательных классах (например, виджеты, если они используют прямой вывод).
+
+---
+
+### **Выводы для рефакторинга**
+- **Все вызовы fillRect, fillScreen, drawPixel, setTextColor, print и т.д. в displayAXS15231B.cpp должны быть заменены на вызовы через Canvas-объект (gfx->...) или универсальные Canvas-функции.**
+- **После каждого изменения Canvas обязательно вызывать gfx->flush().**
+- **Весь прямой вывод (через this->, output_display, Arduino_GFX::...) — заменить на Canvas-режим.**
+- **Весь текст — через utf8Rus(..., true) для кириллицы.**
+- **Другие дисплеи и их драйверы не трогать!**
+
+---
+
+### **Дальнейшие шаги**
+1. Составить список всех функций в displayAXS15231B.cpp, которые используют прямой вывод.
+2. Для каждой — подготовить план замены на Canvas-режим.
+3. Реализовать универсальные Canvas-функции (gfxDrawText, gfxClearArea и т.д.).
+4. Провести рефакторинг по шагам.
+
+---
+
+Если нужно — могу вывести полный список всех мест в displayAXS15231B.cpp, где используются эти функции, и предложить конкретные замены для Canvas-режима.  
+Продолжать? Или сразу перейти к написанию универсальных Canvas-функций?
+
+Ran tool
+Вот полный список функций, определённых в файле `displayAXS15231B.cpp` (по состоянию на текущий код):
+
+---
+
+### Основные функции управления дисплеем AXS15231B
+
+1. **void DspCore::initDisplay()**
+2. **void DspCore::drawLogo(uint16_t top)**
+3. **void DspCore::printPLitem(uint8_t pos, const char* item, ScrollWidget& current)**
+4. **void DspCore::drawPlaylist(uint16_t currentItem)**
+5. **void DspCore::clearDsp(bool black)**
+6. **void DspCore::_getTimeBounds()**
+7. **void DspCore::_clockSeconds()**
+8. **void DspCore::_clockDate()**
+9. **void DspCore::_clockTime()**
+10. **void DspCore::printClock(uint16_t top, uint16_t rightspace, uint16_t timeheight, bool redraw)**
+11. **void DspCore::clearClock()**
+12. **void DspCore::startWrite(void)**
+13. **void DspCore::endWrite(void)**
+14. **void DspCore::loop(bool force)**
+15. **void DspCore::charSize(uint8_t textsize, uint8_t& width, uint16_t& height)**
+16. **void DspCore::setTextSize(uint8_t s)**
+17. **void DspCore::flip()**
+18. **void DspCore::invert()**
+19. **void DspCore::sleep(void)**
+20. **void DspCore::wake(void)**
+21. **void DspCore::writePixel(int16_t x, int16_t y, uint16_t color)**
+22. **void DspCore::writeFillRect(int16_t x, int16_t y, int16_t w, int16_t h, uint16_t color)**
+23. **void DspCore::setClipping(clipArea ca)**
+24. **void DspCore::clearClipping()**
+25. **void DspCore::setNumFont()**
+
+---
+
+**Комментарий:**
+- Все эти функции потенциально содержат прямой вывод на дисплей через Adafruit GFX-совместимые методы (или их аналоги).
+- Для полного рефакторинга под Arduino GFX (Canvas-режим) нужно проанализировать каждую из них на предмет использования: fillRect, fillScreen, drawPixel, setTextColor, print, println, setCursor, setFont и т.д.
+- После анализа — заменить на универсальные Canvas-функции или прямые вызовы через Canvas-объект (gfx->...).
+
+---
+
+Если нужно — могу для каждой функции сделать краткий разбор, какие именно вызовы прямого вывода там используются.  
+Продолжать с этим анализом?
+
+Read file: src/src/displays/displayAXS15231B.cpp
+Вот подробный разбор функций из `displayAXS15231B.cpp` (по состоянию на текущий код) с указанием, где используется прямой вывод на дисплей (через Adafruit GFX-совместимые методы):
+
+---
+
+### 1. **void DspCore::initDisplay()**
+- **gfx->fillScreen(BLACK);**
+- **gfx->setTextColor(RED);**
+- **gfx->setTextSize(2);**
+- **gfx->setCursor(10, 10);**
+- **gfx->println("Hello, world!");**
+- **gfx->flush();**
+- Далее: старый код с вызовами:
+  - **setTextWrap(false);**
+  - **setTextSize(1);**
+  - **fillScreen(0x0000);**
+  - **invert();**
+- **plItemHeight, plTtemsCount, plCurrentPos, plYStart** — расчёт параметров, не связан с выводом.
+
+---
+
+### 2. **void DspCore::drawLogo(uint16_t top)**
+- **drawRGBBitmap((width() - 99) / 2, top, bootlogo2, 99, 64);**
+- Управление подсветкой через **digitalWrite(GFX_BL, ...)**
+
+---
+
+### 3. **void DspCore::printPLitem(uint8_t pos, const char* item, ScrollWidget& current)**
+- **setTextSize(playlistConf.widget.textsize);**
+- **setTextColor(config.theme.playlist[plColor], config.theme.background);**
+- **setCursor(TFT_FRAMEWDT, plYStart + pos * plItemHeight);**
+- **fillRect(0, plYStart + pos * plItemHeight - 1, width(), plItemHeight - 2, config.theme.background);**
+- **print(utf8Rus(item, true));**
+
+---
+
+### 4. **void DspCore::drawPlaylist(uint16_t currentItem)**
+- **fillRect(0, lastPos*plItemHeight+plYStart, width(), height()/2, config.theme.background);**
+
+---
+
+### 5. **void DspCore::clearDsp(bool black)**
+- **fillScreen(black?0:config.theme.background);**
+
+---
+
+### 6. **void DspCore::_clockSeconds()**
+- **setTextSize(4);**
+- **setTextColor(config.theme.seconds, config.theme.background);**
+- **setCursor(...);**
+- **print(_bufforseconds);**
+- **setTextSize(1);**
+- **setFont(&DS_DIGI56pt7b);**
+- **setTextColor(...);**
+- **setCursor(...);**
+- **print(":");**
+- **setFont();**
+- Далее — блоки с:
+  - **setTextSize(BatFS);**
+  - **setTextColor(...);**
+  - **setCursor(...);**
+  - **print(...);**
+  - (и другие подобные вызовы для отрисовки батарейки и напряжения)
+
+---
+
+### 7. **void DspCore::_clockDate()**
+- **dsp.fillRect(...);**
+- **setTextColor(...);**
+- **setCursor(...);**
+- **setTextSize(2);**
+- **print(_dateBuf);**
+- и т.д.
+
+---
+
+### 8. **void DspCore::_clockTime()**
+- **setTextSize(4);**
+- **setTextColor(...);**
+- **setCursor(...);**
+- **print(...);**
+- **setFont(&DS_DIGI56pt7b);**
+- **setTextColor(...);**
+- **setCursor(...);**
+- **print(":");**
+- **setFont();**
+- и т.д.
+
+---
+
+### 9. **void DspCore::printClock(...)**
+- **setTextSize(...);**
+- **setTextColor(...);**
+- **setCursor(...);**
+- **print(...);**
+- и т.д.
+
+---
+
+### 10. **void DspCore::clearClock()**
+- **dsp.fillRect(...);**
+- и т.д.
+
+---
+
+### 11. **void DspCore::writePixel(int16_t x, int16_t y, uint16_t color)**
+- **Arduino_GFX::drawPixel(x, y, color);**
+
+---
+
+### 12. **void DspCore::writeFillRect(int16_t x, int16_t y, int16_t w, int16_t h, uint16_t color)**
+- **Arduino_GFX::writeFillRect(x, y, w, h, color);**
+
+---
+
+### 13. **void DspCore::setTextSize(uint8_t s)**
+- **Arduino_GFX::setTextSize(s);**
+
+---
+
+### 14. **void DspCore::setNumFont()**
+- **setFont(&DS_DIGI56pt7b);**
+- **setTextSize(1);**
+
+---
+
+### 15. **void DspCore::setClipping(clipArea ca) / clearClipping()**
+- (реализация зависит от типа Canvas, возможно, нужно будет реализовать через Canvas-методы)
+
+---
+
+### 16. **void DspCore::flip(), invert(), sleep(), wake(), startWrite(), endWrite(), loop(), charSize()**
+- В этих функциях прямой вывод встречается редко, но стоит проверить на вызовы fillRect, drawPixel и т.д.
+
+---
+
+## **Резюме по разбору**
+
+- **Основные функции, требующие рефакторинга:**  
+  Все, где есть вызовы fillRect, fillScreen, drawPixel, setTextColor, setTextSize, setCursor, setFont, print, println, drawRGBBitmap, а также dsp.fillRect и Arduino_GFX::...  
+- **Везде, где есть вывод текста — использовать utf8Rus(..., true).**
+- **После каждого изменения Canvas — обязательно вызывать gfx->flush().**
+- **Вспомогательные функции (например, расчёт ширины символа, textWidth) — можно оставить без изменений, если они не зависят от вывода.**
+
+---
+
+Если нужно — могу сделать аналогичный разбор для остальных функций (printClock, clearClock, writePixel и т.д.) или сразу приступить к составлению универсальных Canvas-функций и плану рефакторинга.  
+Как двигаемся дальше?
+Отлично, что ты нашёл эту библиотеку! Вот подробный анализ и рекомендации по её использованию для твоей задачи:
+
+---
+
+
